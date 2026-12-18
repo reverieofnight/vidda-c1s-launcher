@@ -101,6 +101,8 @@
     cursor: default; opacity: .85;
   }
   button.danger:hover { background: #4a1d24; border-color: #7a2a35; color: #ff9aa6; }
+  /* 禁用的按钮（如内置壁纸的删除）悬浮时保持灰态，不能有红色反馈 */
+  button:disabled:hover { background: #141c27; border-color: #202d3c; color: #5d6c7e; }
   .toast {
     position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
     background: #1d4ed8; color: #fff; padding: 9px 18px; border-radius: 999px;
@@ -387,7 +389,9 @@
     // 大小信息跟在文件名下面，一起浮在图片上
     var size = document.createElement('div');
     size.className = 'size';
-    size.textContent = fmtSize(it.size) + (curType === 'video' ? ' · 循环播放' : '');
+    size.textContent = it.builtin
+      ? '内置壁纸'
+      : fmtSize(it.size) + (curType === 'video' ? ' · 循环播放' : '');
 
     var cap = document.createElement('div');
     cap.className = 'cap';
@@ -419,17 +423,23 @@
     var delBtn = document.createElement('button');
     delBtn.className = 'danger';
     delBtn.textContent = '删除';
-    delBtn.onclick = function () {
-      var msg = '删除' + typeLabel(curType) + '「' + it.name + '」？';
-      if (it.current) msg = '这是当前壁纸，删除后桌面会置黑，直到重新设置壁纸，继续？';
-      if (!confirm(msg)) return;
+    if (it.builtin) {
+      // 内置壁纸打包在 APK 里，没有实体文件，只禁用删除
       delBtn.disabled = true;
-      api('/api/delete?name=' + encodeURIComponent(it.name) + tq, { method: 'POST' })
-        .then(function (r) {
-          if (r.ok) { toast('已删除'); refresh(); }
-          else { toast(r.error || '删除失败'); delBtn.disabled = false; }
-        });
-    };
+      delBtn.title = '内置壁纸不能删除';
+    } else {
+      delBtn.onclick = function () {
+        var msg = '删除' + typeLabel(curType) + '「' + it.name + '」？';
+        if (it.current) msg = '这是当前壁纸，删除后桌面会置黑，直到重新设置壁纸，继续？';
+        if (!confirm(msg)) return;
+        delBtn.disabled = true;
+        api('/api/delete?name=' + encodeURIComponent(it.name) + tq, { method: 'POST' })
+          .then(function (r) {
+            if (r.ok) { toast('已删除'); refresh(); }
+            else { toast(r.error || '删除失败'); delBtn.disabled = false; }
+          });
+      };
+    }
     ops.appendChild(delBtn);
 
     meta.appendChild(ops);

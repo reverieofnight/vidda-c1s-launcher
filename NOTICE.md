@@ -6,7 +6,7 @@
 
 - 范围：`build/launcher/src/`、`build/launcher/jni/x264_jni.c`、`build/launcher/www/`、`build/` 与 `tools/` 下的脚本、全部文档。
 - 许可：**GPL-2.0-or-later**。
-- 版权：Dream 桌面项目贡献者，2026。
+- 版权：Copyright (C) 2026 RainyNight。
 - 完整对应源码：本仓库即完整源码，包括 `build/native/` 下可复现原生库的构建脚本。
 
 ## 2. x264（GPL-2.0-or-later）

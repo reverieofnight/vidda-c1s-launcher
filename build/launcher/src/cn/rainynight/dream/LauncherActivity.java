@@ -1,6 +1,6 @@
 /*
  * Dream 桌面（cn.rainynight.dream）
- * Copyright (C) 2026 Dream 桌面项目贡献者
+ * Copyright (C) 2026 RainyNight
  *
  * 本程序是自由软件：你可以依据 GNU 通用公共许可证第 2 版
  * 或（按你的选择）任何更新版本重新发布和/或修改它。
@@ -62,6 +62,7 @@ import android.widget.Toast;
 import android.widget.VideoView;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -1549,6 +1550,18 @@ public class LauncherActivity extends Activity {
 
     List<BackgroundItem> remoteImageItems() {
         return fourKItems;
+    }
+
+    /** 内置壁纸的 assets 流（远程页缩略图用）；name 不是内置壁纸返回 null */
+    InputStream openBuiltinWallpaper(String name) throws IOException {
+        if (!BUILTIN_WALLPAPER.equals(name) || BUILTIN_ITEM.assetName == null) {
+            return null;
+        }
+        return getAssets().open(BUILTIN_ITEM.assetName);
+    }
+
+    boolean isBuiltinWallpaper(String name) {
+        return BUILTIN_WALLPAPER.equals(name);
     }
 
     List<BackgroundItem> remoteVideoItems() {

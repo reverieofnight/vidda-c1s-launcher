@@ -3,6 +3,8 @@
 自制的电视桌面替代品，跑在 **海信 VIDAA 智能电视**（Android 9 / API 28 / MediaTek MT9669）上：
 4K 静态壁纸（x264 编码的 1fps 循环 mp4）、时钟/天气、底部应用坞、原生风格顶部菜单，外加一个完整的**壁纸管理页**（缩略图网格、设为当前/排序/删图、缓存统计与清理、U 盘/本地导入），以及**局域网网页导入**（电视上起个零依赖 HTTP 服务，电脑/手机浏览器直接上传）。
 
+- 开发者：RainyNight
+- 开源许可：GPL-2.0-or-later（详见 [LICENSE](LICENSE)）
 - 包名：`cn.rainynight.dream`
 - 当前版本：`versionCode 1` / `versionName 1.0.0`
 - 设备实测：1920×1080 UI（320dpi），面板走 4K 输出；无 4K 硬件编码器，所以 4K 静图靠自带的 x264 JNI 软编 2 帧。
@@ -98,7 +100,8 @@ curl -s http://<电视IP>:8080/api/list          # 远程导入服务只在「�
 
 ## 许可证
 
-本项目以 **GPL-2.0-or-later** 发布，完整许可证文本见 **[LICENSE](LICENSE)**。
+Copyright (C) 2026 RainyNight。本项目为开源项目，以 **GPL-2.0-or-later** 发布，完整许可证文本见 **[LICENSE](LICENSE)**。
+开发者（作者）：RainyNight。
 
 之所以选择 GPLv2+，是因为 4K 静态壁纸的 `libx264jni.so` 静态链接了 GPL 的 x264，整个桌面作为结合作品一并开放。
 

@@ -1,6 +1,6 @@
 /*
  * Dream 桌面（cn.rainynight.dream）
- * Copyright (C) 2026 Dream 桌面项目贡献者
+ * Copyright (C) 2026 RainyNight
  *
  * 本程序是自由软件：你可以依据 GNU 通用公共许可证第 2 版
  * 或（按你的选择）任何更新版本重新发布和/或修改它。
@@ -65,6 +65,24 @@ final class RemoteImportHostBridge implements RemoteImportServer.Host {
     @Override
     public File wallpaperDir() {
         return activity.remoteImageDir();
+    }
+
+    @Override
+    public InputStream openWallpaperStream(String name) throws IOException {
+        if (name == null || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            return null;
+        }
+        File file = new File(wallpaperDir(), name);
+        if (file.isFile()) {
+            return new FileInputStream(file);
+        }
+        // 内置壁纸没有实体文件，缩略图直接从 APK assets 读
+        return activity.openBuiltinWallpaper(name);
+    }
+
+    @Override
+    public boolean isBuiltinWallpaper(String name) {
+        return activity.isBuiltinWallpaper(name);
     }
 
     @Override
@@ -158,9 +176,12 @@ final class RemoteImportHostBridge implements RemoteImportServer.Host {
             public Boolean call() {
                 for (BackgroundItem item : activity.remoteImageItems()) {
                     if (item.name.equals(name)) {
+                        if (item.builtin || item.filePath == null) {
+                            // 内置壁纸没有实体文件，不能从远程页删除
+                            return false;
+                        }
                         activity.deleteWallpaper(item);
-                        // 内置壁纸没有实体文件，删除会被拒绝，这里直接返回 false
-                        return item.filePath == null || !new File(item.filePath).exists();
+                        return !new File(item.filePath).exists();
                     }
                 }
                 return false;

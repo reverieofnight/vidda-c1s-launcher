@@ -1,6 +1,6 @@
 /*
  * Dream 桌面 JNI 胶水层（x264 4K 编码）
- * Copyright (C) 2026 Dream 桌面项目贡献者
+ * Copyright (C) 2026 RainyNight
  *
  * 本程序是自由软件：你可以依据 GNU 通用公共许可证第 2 版
  * 或（按你的选择）任何更新版本重新发布和/或修改它。

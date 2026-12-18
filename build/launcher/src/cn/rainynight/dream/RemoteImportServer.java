@@ -1,6 +1,6 @@
 /*
  * Dream 桌面（cn.rainynight.dream）
- * Copyright (C) 2026 Dream 桌面项目贡献者
+ * Copyright (C) 2026 RainyNight
  *
  * 本程序是自由软件：你可以依据 GNU 通用公共许可证第 2 版
  * 或（按你的选择）任何更新版本重新发布和/或修改它。
@@ -65,6 +65,15 @@ public class RemoteImportServer {
 
         /** backgrounds_4k 目录 */
         File wallpaperDir();
+
+        /**
+         * 打开壁纸数据流：磁盘壁纸返回文件流，内置壁纸返回 assets 流；
+         * 名字不存在时返回 null。缩略图接口用它兼容没有实体文件的内置壁纸。
+         */
+        InputStream openWallpaperStream(String name) throws IOException;
+
+        /** 是否为 APK 内置壁纸（没有实体文件，不能删除） */
+        boolean isBuiltinWallpaper(String name);
 
         /** 把 length 字节的流保存为壁纸；失败返回 null，内容重复时 duplicate=true */
         SaveResult saveWallpaper(String fileName, InputStream in, long length) throws IOException;
@@ -363,7 +372,8 @@ public class RemoteImportServer {
                 sb.append(',');
             }
             first = false;
-            sb.append(itemJson(name, "image", f, name.equals(current)));
+            sb.append(itemJson(name, "image", f, name.equals(current),
+                    host.isBuiltinWallpaper(name)));
         }
         for (String name : videos) {
             if (name == null) {
@@ -374,7 +384,7 @@ public class RemoteImportServer {
                 sb.append(',');
             }
             first = false;
-            sb.append(itemJson(name, "video", f, name.equals(currentVideo)));
+            sb.append(itemJson(name, "video", f, name.equals(currentVideo), false));
         }
         sb.append("],\"storage\":").append(storageJson(dir)).append('}');
         writeResponse(out, 200, "application/json; charset=utf-8", sb.toString().getBytes("UTF-8"));
@@ -401,12 +411,14 @@ public class RemoteImportServer {
         return "{\"total\":" + total + ",\"available\":" + available + "}";
     }
 
-    private static String itemJson(String name, String type, File f, boolean current) {
+    private static String itemJson(String name, String type, File f, boolean current,
+            boolean builtin) {
         return "{\"name\":" + jsonString(name)
                 + ",\"type\":\"" + type + "\""
                 + ",\"size\":" + f.length()
                 + ",\"mtime\":" + f.lastModified()
                 + ",\"current\":" + current
+                + ",\"builtin\":" + builtin
                 + "}";
     }
 
@@ -421,6 +433,11 @@ public class RemoteImportServer {
         }
         File file = new File(video ? host.videoDir() : host.wallpaperDir(), name);
         if (!file.isFile()) {
+            if (!video) {
+                // 内置壁纸不在磁盘上：从 assets 流生成缩略图
+                serveBuiltinThumb(out, name);
+                return;
+            }
             writeJson(out, 404, "{\"ok\":false,\"error\":\"not found\"}");
             return;
         }
@@ -516,6 +533,52 @@ public class RemoteImportServer {
                 retriever.release();
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    /** 内置壁纸缩略图：内容随 APK 固定，按名字缓存一次即可 */
+    private void serveBuiltinThumb(OutputStream out, String name) throws IOException {
+        String key = "builtin:" + name;
+        byte[] cached = thumbCache.get(key);
+        if (cached == null) {
+            InputStream in = host.openWallpaperStream(name);
+            if (in == null) {
+                writeJson(out, 404, "{\"ok\":false,\"error\":\"not found\"}");
+                return;
+            }
+            try {
+                cached = buildThumb(in);
+            } finally {
+                closeQuietly(in);
+            }
+            if (cached == null) {
+                writeJson(out, 415, "{\"ok\":false,\"error\":\"decode failed\"}");
+                return;
+            }
+            thumbCache.put(key, cached);
+        }
+        writeThumb(out, cached);
+    }
+
+    private byte[] buildThumb(InputStream in) {
+        try {
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            if (bmp == null) {
+                return null;
+            }
+            int w = THUMB_W;
+            int h = Math.max(1, Math.round(bmp.getHeight() * (THUMB_W / (float) bmp.getWidth())));
+            Bitmap scaled = Bitmap.createScaledBitmap(bmp, w, h, true);
+            if (scaled != bmp) {
+                bmp.recycle();
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream(64 * 1024);
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, bos);
+            scaled.recycle();
+            return bos.toByteArray();
+        } catch (Throwable t) {
+            Log.w(TAG, "builtin thumbnail failed", t);
+            return null;
         }
     }
 
