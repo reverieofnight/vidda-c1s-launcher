@@ -69,8 +69,39 @@
   .drops { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   .drops .drop { padding: 26px 16px; }
   @media (max-width: 640px) { .drops { grid-template-columns: 1fr; } }
-  .item { background: #131b26; border: 1px solid #1e2a3a; border-radius: 12px; overflow: hidden; }
+  .item { background: #131b26; border: 1px solid #1e2a3a; border-radius: 12px; overflow: hidden; user-select: none; -webkit-user-select: none; }
   .item.cur { border-color: #4c8dff; }
+  /* 只有进入编辑状态后才允许点选/框选 */
+  .grid.editing .item { cursor: pointer; }
+  .item.selected { border-color: #ef4444; box-shadow: 0 0 0 2px rgba(239, 68, 68, .35); }
+  /* 选中标记：卡片左上角圆形勾选，编辑状态下才显示 */
+  .item .check {
+    position: absolute; top: 8px; left: 8px; width: 22px; height: 22px;
+    border-radius: 50%; border: 2px solid rgba(255, 255, 255, .75);
+    background: rgba(0, 0, 0, .4); color: #fff; font-size: 13px; line-height: 1;
+    display: none; align-items: center; justify-content: center;
+  }
+  .grid.editing .item .check { display: flex; }
+  .item .check::after { content: '✓'; opacity: 0; }
+  .item.selected .check { background: #ef4444; border-color: #ef4444; }
+  .item.selected .check::after { opacity: 1; }
+  /* 批量操作栏 */
+  .selbar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    margin: 0 0 14px; padding: 10px 12px;
+    background: #131b26; border: 1px solid #1e2a3a; border-radius: 12px;
+    font-size: 13px; color: #8fa0b3;
+  }
+  .selbar .hint { flex: 1 1 220px; }
+  .selbar .hint b { color: #ff9aa6; font-weight: 600; }
+  .selbar button { flex: 0 0 auto; padding: 7px 12px; }
+  button.danger-solid { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+  button.danger-solid:hover { background: #dc2626; border-color: #dc2626; color: #fff; }
+  /* 框选矩形 */
+  .marquee {
+    position: fixed; z-index: 60; display: none; pointer-events: none;
+    border: 1px solid #ef4444; background: rgba(239, 68, 68, .12); border-radius: 2px;
+  }
   .thumb { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #0f1620; }
   .thumbWrap { position: relative; }
   /* 文件名 + 大小浮在图片底部：渐变底 + 单行省略，字号沿用原来的大小 */
@@ -147,7 +178,17 @@
     <h2 id="listTitle">已有静态壁纸</h2>
     <span id="summary">加载中…</span>
   </div>
+  <div class="selbar" id="selbar">
+    <span class="hint" id="selHint">点击「批量删除」进入选择模式</span>
+    <button type="button" id="btnEnterEdit">批量删除</button>
+    <button type="button" id="btnSelectAll">全选</button>
+    <button type="button" id="btnClearSel">清空选择</button>
+    <button type="button" id="btnBatchDelete" class="danger-solid">删除所选</button>
+    <button type="button" id="btnExitEdit">退出选择</button>
+    <button type="button" id="btnDeleteAll" class="danger">全部删除</button>
+  </div>
   <div class="grid" id="grid"></div>
+  <div class="marquee" id="marquee"></div>
   <div class="pager" id="pager"></div>
   <div class="statusbar" id="statusbar"></div>
   <div class="empty" id="empty" style="display:none">还没有壁纸</div>
@@ -184,6 +225,20 @@
   var listTitle = document.getElementById('listTitle');
   var curType = 'image';
   var lastData = { items: [] };
+  /* 批量删除：selected 按名称记录（可跨页），editing 为选择模式开关，deleting 期间禁止再次操作 */
+  var selected = {};
+  var editing = false;
+  var deleting = false;
+  var deleteProgress = '';
+  var marqueeEl = document.getElementById('marquee');
+  var selHint = document.getElementById('selHint');
+  var btnEnterEdit = document.getElementById('btnEnterEdit');
+  var btnSelectAll = document.getElementById('btnSelectAll');
+  var btnClearSel = document.getElementById('btnClearSel');
+  var btnBatchDelete = document.getElementById('btnBatchDelete');
+  var btnExitEdit = document.getElementById('btnExitEdit');
+  var btnDeleteAll = document.getElementById('btnDeleteAll');
+  var lastPointerType = 'mouse';
 
   function isVideoName(name) {
     return /\.(mp4|mkv|webm|mov|m4v|ts)$/i.test(name || '');
@@ -198,6 +253,9 @@
     page = 0;
     shownCount = 0;
     mobileItems = [];
+    selected = {};
+    editing = false;
+    grid.classList.remove('editing');
     var video = type === 'video';
     tabImage.className = video ? '' : 'on';
     tabVideo.className = video ? 'on' : '';
@@ -321,6 +379,8 @@
       (current ? ' · 当前：' + current : '');
     empty.textContent = curType === 'video' ? '还没有动态壁纸' : '还没有静态壁纸';
     empty.style.display = items.length ? 'none' : 'block';
+    pruneSelection(items);
+    grid.classList.toggle('editing', editing);
     grid.innerHTML = '';
     if (compact) {
       // 手机端分批渲染：先画一批，触底再追加，避免几百张卡片一次性铺满
@@ -353,19 +413,179 @@
     }
     renderPager(pages);
     renderStatus(lastData);
+    updateSelBar();
     if (compact) {
       fillViewport();
     }
   }
 
+  /** 当前标签页（静态/动态）的壁纸条目 */
+  function itemsForType() {
+    var all = lastData.items || [];
+    return all.filter(function (it) {
+      return (it.type === 'video' ? 'video' : 'image') === curType;
+    });
+  }
+
+  /** 清理已不存在或不可删除（内置）的选中项 */
+  function pruneSelection(items) {
+    var alive = {};
+    (items || itemsForType()).forEach(function (it) {
+      if (!it.builtin && selected[it.name]) {
+        alive[it.name] = true;
+      }
+    });
+    selected = alive;
+  }
+
+  function selectedCount() {
+    var n = 0;
+    for (var k in selected) {
+      if (selected[k]) n++;
+    }
+    return n;
+  }
+
+  function setSelectedMap(map) {
+    selected = map;
+    var cards = grid.querySelectorAll('.item');
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle('selected', !!selected[cards[i].getAttribute('data-name')]);
+    }
+    updateSelBar();
+  }
+
+  function toggleSelect(name) {
+    if (!name) return;
+    var map = {};
+    for (var k in selected) {
+      if (selected[k]) map[k] = true;
+    }
+    if (map[name]) delete map[name];
+    else map[name] = true;
+    setSelectedMap(map);
+  }
+
+  /** 进入/退出选择模式；退出时清空已选 */
+  function setEditing(on) {
+    editing = !!on;
+    if (!editing) {
+      selected = {};
+    }
+    grid.classList.toggle('editing', editing);
+    var cards = grid.querySelectorAll('.item');
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].classList.toggle('selected',
+        editing && !!selected[cards[i].getAttribute('data-name')]);
+    }
+    updateSelBar();
+  }
+
+  function updateSelBar() {
+    var items = itemsForType();
+    var deletable = 0;
+    items.forEach(function (it) {
+      if (!it.builtin) deletable++;
+    });
+    var count = editing ? selectedCount() : 0;
+    var unit = curType === 'video' ? ' 个' : ' 张';
+    selHint.innerHTML = '';
+    if (deleting) {
+      selHint.textContent = deleteProgress || '正在删除…';
+    } else if (!editing) {
+      selHint.textContent = deletable > 0
+        ? '点击「批量删除」进入选择模式，可选择多张或拖动框选'
+        : (curType === 'video' ? '没有可删除的动态壁纸' : '没有可删除的静态壁纸');
+    } else if (count > 0) {
+      selHint.appendChild(document.createTextNode('已选中 '));
+      var b = document.createElement('b');
+      b.textContent = count + unit;
+      selHint.appendChild(b);
+      selHint.appendChild(document.createTextNode(
+        curType === 'video' ? '动态壁纸，点击卡片可取消选中' : '壁纸，点击卡片可取消选中'));
+    } else {
+      selHint.textContent = '点击卡片，或按住鼠标从任意空白处拖动框选多张壁纸';
+    }
+    // 普通模式只显示「批量删除」入口 + 「全部删除」；选择模式显示整套选择操作
+    btnEnterEdit.style.display = editing ? 'none' : '';
+    btnEnterEdit.disabled = deleting || deletable === 0;
+    btnSelectAll.style.display = editing ? '' : 'none';
+    btnClearSel.style.display = editing ? '' : 'none';
+    btnBatchDelete.style.display = editing ? '' : 'none';
+    btnExitEdit.style.display = editing ? '' : 'none';
+    btnSelectAll.disabled = deleting || deletable === 0 || count >= deletable;
+    btnClearSel.disabled = deleting || count === 0;
+    btnBatchDelete.disabled = deleting || count === 0;
+    btnBatchDelete.textContent = count > 0 ? '删除所选（' + count + '）' : '删除所选';
+    btnExitEdit.disabled = deleting;
+    btnDeleteAll.disabled = deleting || deletable === 0;
+    btnDeleteAll.textContent = deletable > 0 ? '全部删除（' + deletable + '）' : '全部删除';
+  }
+
+  /** 按顺序逐个调用删除接口，减少对电视端界面的并发冲击 */
+  function deleteNames(names) {
+    if (deleting || !names.length) return;
+    deleting = true;
+    var total = names.length;
+    var okCount = 0;
+    var failCount = 0;
+    deleteProgress = '正在删除 0/' + total + '…';
+    updateSelBar();
+    var chain = Promise.resolve();
+    names.forEach(function (name, i) {
+      chain = chain.then(function () {
+        deleteProgress = '正在删除 ' + (i + 1) + '/' + total + '…';
+        updateSelBar();
+        return api('/api/delete?name=' + encodeURIComponent(name) + '&type=' + curType,
+            { method: 'POST' })
+          .then(function (r) {
+            if (r && r.ok) {
+              okCount++;
+              delete selected[name];
+            } else {
+              failCount++;
+            }
+          })
+          .catch(function () { failCount++; });
+      });
+    });
+    chain.then(function () {
+      deleting = false;
+      deleteProgress = '';
+      editing = false;
+      selected = {};
+      grid.classList.remove('editing');
+      var msg = '已删除 ' + okCount + (curType === 'video' ? ' 个' : ' 张');
+      if (failCount) msg += '，失败 ' + failCount + ' 个';
+      toast(msg);
+      lastSig = '';
+      refresh();
+    });
+  }
+
+  function confirmDelete(names, isAll) {
+    if (!names.length) return false;
+    var label = curType === 'video' ? '个动态壁纸' : '张静态壁纸';
+    var msg = (isAll ? '确定删除全部 ' : '确定删除选中的 ')
+      + names.length + ' ' + label + '？此操作不可恢复。';
+    var curName = curType === 'video' ? lastData.currentVideo : lastData.current;
+    if (curName && names.indexOf(curName) >= 0) {
+      msg += '\n\n所选包含当前正在使用的壁纸，删除后桌面会置黑，直到重新设置壁纸。';
+    }
+    return confirm(msg);
+  }
+
   /** 生成单张壁纸卡片 */
   function makeCard(it) {
     var card = document.createElement('div');
-    card.className = 'item' + (it.current ? ' cur' : '');
+    card.className = 'item' + (it.current ? ' cur' : '') + (selected[it.name] ? ' selected' : '');
+    card.setAttribute('data-name', it.name);
+    card.setAttribute('data-builtin', it.builtin ? '1' : '0');
 
     var img = document.createElement('img');
     img.className = 'thumb';
     img.loading = 'lazy';
+    img.draggable = false;
     var tq = '&type=' + curType;
     img.src = '/api/thumb?name=' + encodeURIComponent(it.name) + tq;
 
@@ -373,6 +593,13 @@
     var thumbWrap = document.createElement('div');
     thumbWrap.className = 'thumbWrap';
     thumbWrap.appendChild(img);
+
+    // 左上角选中标记（内置壁纸不可选，不显示）
+    if (!it.builtin) {
+      var check = document.createElement('div');
+      check.className = 'check';
+      thumbWrap.appendChild(check);
+    }
 
     var meta = document.createElement('div');
     meta.className = 'meta';
@@ -435,7 +662,7 @@
         delBtn.disabled = true;
         api('/api/delete?name=' + encodeURIComponent(it.name) + tq, { method: 'POST' })
           .then(function (r) {
-            if (r.ok) { toast('已删除'); refresh(); }
+            if (r.ok) { delete selected[it.name]; toast('已删除'); refresh(); }
             else { toast(r.error || '删除失败'); delBtn.disabled = false; }
           });
       };
@@ -600,6 +827,7 @@
       // 数据没变就不重建 DOM：手机端几十上百张卡片重建一次很贵
       var sig = listSig(d || {});
       if (sig === lastSig && !lastFailed) {
+        updateSelBar();
         return;
       }
       lastSig = sig;
@@ -733,6 +961,164 @@
   });
   drop.addEventListener('drop', function (e) {
     if (e.dataTransfer && e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files);
+  });
+
+  // ---------- 选择交互：仅编辑状态下，点击卡片切换选中 / 鼠标任意空白处拖动框选 ----------
+  var drag = null;
+  var DRAG_THRESHOLD = 6;
+
+  /** 点击/触摸到卡片时切换选中；内置壁纸不可选 */
+  function handleCardTap(target) {
+    if (!editing || deleting) return;
+    if (!target || !target.closest) return;
+    var card = target.closest('.item');
+    if (!card || !grid.contains(card)) return;
+    if (card.getAttribute('data-builtin') === '1') {
+      toast('内置壁纸不能删除');
+      return;
+    }
+    toggleSelect(card.getAttribute('data-name'));
+  }
+
+  // 从文档任意位置按下都可开始框选（包括页面最外侧留白）；只排除可交互控件区域
+  document.addEventListener('pointerdown', function (e) {
+    lastPointerType = e.pointerType || 'mouse';
+    if (!editing || deleting || drag) return;
+    if (e.pointerType === 'touch') return;
+    if (e.button !== 0) return;
+    if (e.target.closest) {
+      if (e.target.closest('button, input, a, label, select, textarea, ' +
+          '.card, .drop, .types, .selbar, .pager, .toast')) {
+        return;
+      }
+    }
+    drag = {
+      id: e.pointerId,
+      sx: e.clientX, sy: e.clientY,
+      cx: e.clientX, cy: e.clientY,
+      additive: e.shiftKey || e.ctrlKey || e.metaKey,
+      base: {},
+      active: false
+    };
+    for (var k in selected) {
+      if (selected[k]) drag.base[k] = true;
+    }
+    try { document.documentElement.setPointerCapture(e.pointerId); } catch (ignored) { }
+    // 避免拖动时选中文字或触发原生图片拖拽
+    e.preventDefault();
+  });
+
+  window.addEventListener('pointermove', function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.cx = e.clientX;
+    drag.cy = e.clientY;
+    if (!drag.active) {
+      if (Math.abs(drag.cx - drag.sx) < DRAG_THRESHOLD &&
+          Math.abs(drag.cy - drag.sy) < DRAG_THRESHOLD) {
+        return;
+      }
+      drag.active = true;
+    }
+    e.preventDefault();
+    var x1 = Math.min(drag.sx, drag.cx), y1 = Math.min(drag.sy, drag.cy);
+    var x2 = Math.max(drag.sx, drag.cx), y2 = Math.max(drag.sy, drag.cy);
+    marqueeEl.style.display = 'block';
+    marqueeEl.style.left = x1 + 'px';
+    marqueeEl.style.top = y1 + 'px';
+    marqueeEl.style.width = (x2 - x1) + 'px';
+    marqueeEl.style.height = (y2 - y1) + 'px';
+    var map = {};
+    if (drag.additive) {
+      for (var k in drag.base) {
+        if (drag.base[k]) map[k] = true;
+      }
+    }
+    var cards = grid.querySelectorAll('.item');
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (card.getAttribute('data-builtin') === '1') continue;
+      var r = card.getBoundingClientRect();
+      if (r.right > x1 && r.left < x2 && r.bottom > y1 && r.top < y2) {
+        map[card.getAttribute('data-name')] = true;
+      }
+    }
+    setSelectedMap(map);
+  });
+
+  function endDrag(e, cancelled) {
+    if (!drag || (e && e.pointerId !== drag.id)) return;
+    var d = drag;
+    drag = null;
+    marqueeEl.style.display = 'none';
+    if (d.active) {
+      // 拖动中被取消（如切走窗口）：恢复拖动前的选中状态
+      if (cancelled) setSelectedMap(d.base);
+      return;
+    }
+    if (cancelled || !e || !editing) return;
+    // 没有移动：按点击处理（只对卡片生效）
+    var el = document.elementFromPoint(e.clientX, e.clientY);
+    if (el && !el.closest('button')) handleCardTap(el);
+  }
+
+  window.addEventListener('pointerup', function (e) { endDrag(e, false); });
+  window.addEventListener('pointercancel', function (e) { endDrag(e, true); });
+
+  // 触摸点击走 click 事件（鼠标/笔已在 pointerup 中处理）
+  grid.addEventListener('click', function (e) {
+    if (lastPointerType !== 'touch') return;
+    if (!editing || deleting) return;
+    if (e.target.closest('button')) return;
+    handleCardTap(e.target);
+  });
+
+  btnEnterEdit.addEventListener('click', function () {
+    if (deleting) return;
+    setEditing(true);
+  });
+
+  btnExitEdit.addEventListener('click', function () {
+    if (deleting) return;
+    setEditing(false);
+  });
+
+  btnSelectAll.addEventListener('click', function () {
+    if (!editing || deleting) return;
+    var map = {};
+    itemsForType().forEach(function (it) {
+      if (!it.builtin) map[it.name] = true;
+    });
+    setSelectedMap(map);
+  });
+
+  btnClearSel.addEventListener('click', function () {
+    if (!editing || deleting) return;
+    setSelectedMap({});
+  });
+
+  btnBatchDelete.addEventListener('click', function () {
+    if (!editing || deleting) return;
+    var names = [];
+    itemsForType().forEach(function (it) {
+      if (!it.builtin && selected[it.name]) names.push(it.name);
+    });
+    if (!names.length) { toast('请先选择要删除的壁纸'); return; }
+    if (!confirmDelete(names, false)) return;
+    deleteNames(names);
+  });
+
+  btnDeleteAll.addEventListener('click', function () {
+    if (deleting) return;
+    var names = [];
+    itemsForType().forEach(function (it) {
+      if (!it.builtin) names.push(it.name);
+    });
+    if (!names.length) {
+      toast(curType === 'video' ? '没有可删除的动态壁纸' : '没有可删除的静态壁纸');
+      return;
+    }
+    if (!confirmDelete(names, true)) return;
+    deleteNames(names);
   });
 
   tabImage.addEventListener('click', function () { setType('image'); });
